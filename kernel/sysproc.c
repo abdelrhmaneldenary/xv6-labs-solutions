@@ -6,6 +6,7 @@
 #include "memlayout.h"
 #include "spinlock.h"
 #include "proc.h"
+#include "sysinfo.h"
 
 uint64
 sys_exit(void)
@@ -95,3 +96,48 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+// the real function the kernel would run 
+uint64
+sys_trace(void)
+{
+  int mask;
+
+  // 1. Retrieve the argument from the user (Arg 0)
+  //    argint(0, &mask) fetches the integer passed to trace(mask)
+  if(argint(0, &mask) < 0)
+    return -1;
+
+  // 2. Save the mask into the current process's structure
+  myproc()->trace_mask = mask;
+
+  return 0; // Success
+}
+
+
+
+
+// kernel/sysproc.c
+
+uint64
+sys_sysinfo(void)
+{
+  struct sysinfo info; // The struct inside Kernel space
+  uint64 addr;         // The address of the struct in User space
+
+  // 1. Get the pointer argument from the user (Arg 0)
+  if(argaddr(0, &addr) < 0)
+    return -1;
+  
+  // 2. Fill our kernel struct with data
+  info.freemem = count_free_mem();
+  info.nproc = count_process();
+  
+  // 3. COPYOUT: Transport the struct to User Space
+  //    copyout(page_table, destination_addr, source_ptr, size)
+  if(copyout(myproc()->pagetable, addr, (char *)&info, sizeof(info)) < 0)
+    return -1;
+  
+  return 0; // Success
+}
+

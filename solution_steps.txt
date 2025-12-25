@@ -1,0 +1,47 @@
+COW Task
+/// Kernel Level: Hardware & Memory ///
+
+Define the COW Flag: We started in kernel/riscv.h. We used one of the "Reserved for Software" bits in the Page Table Entry to define #define PTE_COW (1L << 8). This bit allows the kernel to remember that a page is shared and needs copying upon the next write.
+
+Implement Reference Counting: We modified kernel/kalloc.c. Since physical pages are now shared by multiple processes, we added a global array ref.count[] and a spinlock.
+
+kalloc: Sets the page count to 1.
+
+kfree: Only returns the page to the free list if the reference count reaches 0.
+
+Modify Fork Logic: we went to kernel/vm.c and changed uvmcopy. Instead of duplicating memory, the kernel now points the child's page table to the parent's physical addresses. It marks both parent and child PTEs as Read-Only and sets the PTE_COW flag.
+
+Export Helpers: We updated kernel/defs.h to include kref_inc and cow_alloc, allowing different parts of the kernel to coordinate the sharing and copying of pages.
+
+/// Kernel Level: Trap Handling ///
+
+Catch the Fault: We modified usertrap in kernel/trap.c. When a process tries to write to a COW page, the CPU triggers a "Store Page Fault" (scause 15). We added a handler to detect this and call our allocation logic.
+
+The Allocation Logic: We implemented cow_alloc in kernel/vm.c. This function:
+
+Allocates a new physical page.
+
+Copies the data from the shared page to the new page.
+
+Updates the page table to point to the new page with PTE_W (Write) enabled.
+
+Decrements the reference count of the old shared page.
+
+Fix Kernel Writing: Finally, we updated copyout in kernel/vm.c. When the kernel tries to write data into a user buffer (like during a read system call), it must also respect the COW flags and trigger a page allocation if the user's buffer is currently shared.
+
+File Checklist
+#define PTE_COW (1L << 8) -> kernel/riscv.h
+
+ref_count array, kref_inc, and modified kfree/kalloc -> kernel/kalloc.c
+
+uvmcopy (mapping instead of copying) -> kernel/vm.c
+
+cow_alloc (the actual copy logic) -> kernel/vm.c
+
+copyout (COW check) -> kernel/vm.c
+
+void kref_inc(void*); & int cow_alloc(...); -> kernel/defs.h
+
+if(r_scause() == 15) handler -> kernel/trap.c
+
+-Wno-infinite-recursion -> Makefile

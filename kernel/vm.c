@@ -303,22 +303,33 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   pte_t *pte;
   uint64 pa, i;
   uint flags;
-  char *mem;
 
   for(i = 0; i < sz; i += PGSIZE){
     if((pte = walk(old, i, 0)) == 0)
       panic("uvmcopy: pte should exist");
     if((*pte & PTE_V) == 0)
       panic("uvmcopy: page not present");
+    
     pa = PTE2PA(*pte);
+    
+    // --- NEW LOGIC START ---
+    // Turn off Write bit, Turn on COW bit
+    // Note: Only if the page was originally writable!
+    if(*pte & PTE_W) {
+        *pte &= ~PTE_W;   // Clear Write
+        *pte |= PTE_COW;  // Set COW
+    }
+    
     flags = PTE_FLAGS(*pte);
-    if((mem = kalloc()) == 0)
-      goto err;
-    memmove(mem, (char*)pa, PGSIZE);
-    if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
-      kfree(mem);
+    
+    // Map the SAME physical address to the new table
+    if(mappages(new, i, PGSIZE, pa, flags) != 0){
       goto err;
     }
+    
+    // Increment the reference count because now child points to it too
+    kref_inc((void*)pa);
+    // --- NEW LOGIC END ---
   }
   return 0;
 
@@ -343,19 +354,42 @@ uvmclear(pagetable_t pagetable, uint64 va)
 // Copy from kernel to user.
 // Copy len bytes from src to virtual address dstva in a given page table.
 // Return 0 on success, -1 on error.
+// kernel/vm.c
+
 int
 copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
 {
   uint64 n, va0, pa0;
+  pte_t *pte;
 
   while(len > 0){
     va0 = PGROUNDDOWN(dstva);
-    pa0 = walkaddr(pagetable, va0);
-    if(pa0 == 0)
+
+    // 1. Find the Page Table Entry
+    pte = walk(pagetable, va0, 0);
+
+    // 2. check if the page is valid and accessible by user
+    if(pte == 0 || (*pte & PTE_V) == 0 || (*pte & PTE_U) == 0)
       return -1;
+
+    // 3. Check for COW: If it is a COW page, we must allocate a new one now.
+    if(*pte & PTE_COW) {
+      // Call our helper to allocate the new writable page
+      if(cow_alloc(pagetable, va0) < 0)
+        return -1; 
+      
+      // Re-fetch the PTE because cow_alloc just changed the mapping!
+      pte = walk(pagetable, va0, 0);
+    }
+
+    // 4. Get the Physical Address
+    pa0 = PTE2PA(*pte);
+
     n = PGSIZE - (dstva - va0);
     if(n > len)
       n = len;
+    
+    // 5. Perform the copy to physical memory
     memmove((void *)(pa0 + (dstva - va0)), src, n);
 
     len -= n;
@@ -431,4 +465,59 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
   } else {
     return -1;
   }
+}
+
+// Allocate a new page for a COW page fault
+int
+cow_alloc(pagetable_t pagetable, uint64 va) {
+  uint64 pa;
+  pte_t *pte;
+  uint flags;
+  char *mem;
+
+  if(va >= MAXVA) return -1;
+
+  // Find the PTE
+  va = PGROUNDDOWN(va);
+  pte = walk(pagetable, va, 0);
+  
+  if(pte == 0 || (*pte & PTE_V) == 0 || (*pte & PTE_U) == 0) {
+    return -1; // Invalid address
+  }
+
+  // Is this actually a COW page?
+  if((*pte & PTE_COW) == 0) {
+      return -1; // Not a COW page, just a regular segfault
+  }
+
+  // Get physical address
+  pa = PTE2PA(*pte);
+
+  // Allocate new page
+  if((mem = kalloc()) == 0) {
+      return -1; // Out of memory
+  }
+
+  // Copy data from old page (pa) to new page (mem)
+  memmove(mem, (char*)pa, PGSIZE);
+
+  // Update flags: Turn ON Write, Turn OFF COW
+  flags = PTE_FLAGS(*pte);
+  flags |= PTE_W;
+  flags &= ~PTE_COW;
+
+  // Remap the page table to point to the new memory
+  // We use existing mapping flags but with new PA
+  // Note: mappages might fail if we don't unmap first, 
+  // but simpler is to just overwrite the PTE directly since we have the pointer.
+  
+  // Update the PTE directly:
+  // 1. Get flags
+  uint64 new_pte = PA2PTE(mem) | flags;
+  *pte = new_pte;
+  
+  // 2. Decrement ref count of the OLD page (we don't point to it anymore)
+  kfree((void*)pa); 
+
+  return 0;
 }

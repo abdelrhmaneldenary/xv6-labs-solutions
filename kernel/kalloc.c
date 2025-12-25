@@ -23,10 +23,16 @@ struct {
   struct run *freelist;
 } kmem;
 
+struct {
+  struct spinlock lock;
+  int count[PHYSTOP / PGSIZE]; // Array of counters for every page
+} ref;
+
 void
 kinit()
 {
   initlock(&kmem.lock, "kmem");
+  initlock(&ref.lock, "ref");
   freerange(end, (void*)PHYSTOP);
 }
 
@@ -38,6 +44,18 @@ freerange(void *pa_start, void *pa_end)
   for(; p + PGSIZE <= (char*)pa_end; p += PGSIZE)
     kfree(p);
 }
+
+
+// Increase reference count
+void 
+kref_inc(void* pa) {
+  acquire(&ref.lock);
+  ref.count[(uint64)pa / PGSIZE]++;
+  release(&ref.lock);
+}
+
+// Decrease reference count (internal helper, returns new count)
+// We don't export this one usually, we just modify kfree
 
 // Free the page of physical memory pointed at by v,
 // which normally should have been returned by a
@@ -51,6 +69,15 @@ kfree(void *pa)
   if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
     panic("kfree");
 
+  // --- REPLACE OLD LOGIC WITH THIS ---
+  acquire(&ref.lock);
+  int count = --ref.count[(uint64)pa / PGSIZE];
+  release(&ref.lock);
+
+  if(count > 0)
+    return; // Still being used by someone else!
+  // -----------------------------------
+
   // Fill with junk to catch dangling refs.
   memset(pa, 1, PGSIZE);
 
@@ -61,7 +88,6 @@ kfree(void *pa)
   kmem.freelist = r;
   release(&kmem.lock);
 }
-
 // Allocate one 4096-byte page of physical memory.
 // Returns a pointer that the kernel can use.
 // Returns 0 if the memory cannot be allocated.
@@ -76,7 +102,14 @@ kalloc(void)
     kmem.freelist = r->next;
   release(&kmem.lock);
 
-  if(r)
+  if(r){
     memset((char*)r, 5, PGSIZE); // fill with junk
+    
+    // --- ADD THIS ---
+    acquire(&ref.lock);
+    ref.count[(uint64)r / PGSIZE] = 1; // It starts with 1 owner
+    release(&ref.lock);
+    // ----------------
+  }
   return (void*)r;
 }

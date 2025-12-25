@@ -33,6 +33,8 @@ trapinithart(void)
 // handle an interrupt, exception, or system call from user space.
 // called from trampoline.S
 //
+// kernel/trap.c
+
 void
 usertrap(void)
 {
@@ -52,7 +54,6 @@ usertrap(void)
   
   if(r_scause() == 8){
     // system call
-
     if(p->killed)
       exit(-1);
 
@@ -60,12 +61,23 @@ usertrap(void)
     // but we want to return to the next instruction.
     p->trapframe->epc += 4;
 
-    // an interrupt will change sstatus &c registers,
-    // so don't enable until done with those registers.
     intr_on();
-
     syscall();
-  } else if((which_dev = devintr()) != 0){
+  } 
+  // --- ADDED BLOCK FOR COW ---
+  else if(r_scause() == 15) { 
+    // 15 is Store Page Fault (Writing to a page)
+    // Get the address that caused the fault
+    uint64 va = r_stval();
+
+    // Try to allocate the COW page. 
+    // If it returns < 0, it means it wasn't a COW page or we are out of RAM.
+    if(cow_alloc(p->pagetable, va) < 0) {
+      p->killed = 1;
+    }
+  }
+  // ---------------------------
+  else if((which_dev = devintr()) != 0){
     // ok
   } else {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
@@ -76,7 +88,7 @@ usertrap(void)
   if(p->killed)
     exit(-1);
 
-  // give up the CPU if this is a timer interrupt.
+  // give up the cpu if this is a timer interrupt.
   if(which_dev == 2)
     yield();
 

@@ -1,0 +1,74 @@
+task 1: Speed Up System Calls (ugetpid)
+/// User Level ///
+
+No Changes Required: The test program ugetpid was already provided. It automatically looks at the virtual address USYSCALL to find its PID. Our job was purely to make sure the kernel put the data there.
+
+/// Kernel Level ///
+
+Update the Process Blueprint: We started in kernel/proc.h. We added struct usyscall *usyscall to the process structure (struct proc). This gave the kernel a place to remember the physical address of the shared page so it doesn't get lost.
+
+Allocate the "Sticky Note": We went to kernel/proc.c -> allocproc(). We used kalloc() to buy a physical page of RAM. We immediately wrote the process's pid into this page so it is ready for reading.
+
+Map to User Space: We stayed in kernel/proc.c but moved to proc_pagetable(). We used mappages() to hang that physical page at the specific virtual address USYSCALL. We set the permissions to PTE_R | PTE_U (User Read-Only) so the user can see it but not change it.
+
+Clean Up: We updated freeproc() and proc_freepagetable() in kernel/proc.c. When a process dies, we must kfree() the physical page and uvmunmap() the table entry to prevent memory leaks.
+
+File Checklist
+
+struct usyscall *usyscall; -> kernel/proc.h
+
+kalloc() & p->usyscall->pid = p->pid -> kernel/proc.c (in allocproc)
+
+mappages(..., USYSCALL, ...) -> kernel/proc.c (in proc_pagetable)
+
+kfree(p->usyscall) -> kernel/proc.c (in freeproc)
+
+uvmunmap(..., USYSCALL, ...) -> kernel/proc.c (in proc_freepagetable)
+
+Task 2: Print a Page Table (vmprint)
+/// User Level ///
+
+No Changes Required: This is a kernel debugging feature that triggers automatically when the first process (init) runs.
+
+/// Kernel Level ///
+
+Define the Interface: We added the function prototype void vmprint(pagetable_t) in kernel/defs.h so that other kernel files (like exec.c) know this function exists.
+
+Trigger the Print: We went to kernel/exec.c. Right before the first process starts running (p->pid == 1), we inserted a call to vmprint(p->pagetable). This captures the memory layout of the init process just as it is born.
+
+Implement the Logic: We created the logic in kernel/vm.c. We wrote a recursive function vmprint_walk that loops through the page table tree. It prints the indices and physical addresses. Crucially, it calculates indentation (..) based on the depth of the tree to create a visual hierarchy.
+
+File Checklist
+
+void vmprint(pagetable_t); -> kernel/defs.h
+
+if(p->pid==1) vmprint(...) -> kernel/exec.c
+
+vmprint() & vmprint_walk() -> kernel/vm.c
+
+Task 3: Detect Accessed Pages (pgaccess)
+/// User Level ///
+
+No Changes Required: The system call arguments and behavior were tested by the provided pgtbltest.
+
+/// Kernel Level ///
+
+Define the Hardware Bit: We opened kernel/riscv.h and added #define PTE_A (1L << 6). This tells the kernel that the 6th bit in a Page Table Entry is the "Accessed" bit, which the hardware automatically sets when a page is used.
+
+Register the Worker: We added the prototype int vm_pgaccess(...) to kernel/defs.h so the system call handler could call our logic in vm.c.
+
+Handle the System Call: We implemented sys_pgaccess in kernel/sysproc.c. This function acts as the receptionist: it parses the user's arguments (starting address, number of pages, result buffer) and passes them to the worker function.
+
+Implement the Logic: We went to kernel/vm.c and wrote vm_pgaccess. This function loops through the requested virtual addresses, uses walk() to find the specific Page Table Entry (PTE), checks if the PTE_A bit is set, and adds it to a bitmask.
+
+Reset the Bit: Crucially, inside vm.c, we cleared the bit (*pte &= ~PTE_A) after reading it. This ensures that the next time we check, we only see new accesses.
+
+File Checklist
+
+#define PTE_A (1L << 6) -> kernel/riscv.h
+
+int vm_pgaccess(...) -> kernel/defs.h
+
+sys_pgaccess (argument parsing) -> kernel/sysproc.c
+
+vm_pgaccess (walking & checking bits) -> kernel/vm.c

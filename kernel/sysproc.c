@@ -76,14 +76,27 @@ sys_sleep(void)
 }
 
 
-#ifdef LAB_PGTBL
+
 int
 sys_pgaccess(void)
 {
-  // lab pgtbl: your code here.
-  return 0;
+  uint64 start_va;     // Arg 0: Starting Virtual Address
+  int len;             // Arg 1: Number of pages to check
+  uint64 result_addr;  // Arg 2: User address to write the bitmask to
+
+  // 1. Parse Arguments
+  if(argaddr(0, &start_va) < 0 || argint(1, &len) < 0 || argaddr(2, &result_addr) < 0)
+    return -1;
+
+  // 2. Limits (Optional safety)
+  // We can't handle more than 64 pages because our bitmask is a uint64.
+  if(len > 64 || len < 0)
+    return -1;
+
+  // 3. Call the worker in vm.c
+  struct proc *p = myproc();
+  return vm_pgaccess(p->pagetable, start_va, len, result_addr);
 }
-#endif
 
 uint64
 sys_kill(void)

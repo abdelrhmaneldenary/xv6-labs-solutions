@@ -280,6 +280,89 @@ freewalk(pagetable_t pagetable)
   }
   kfree((void*)pagetable);
 }
+// kernel/vm.c
+
+// Helper function (Recursive)
+void
+vmprint_walk(pagetable_t pagetable, int level)
+{
+  // Loop through all 512 entries
+  for(int i = 0; i < 512; i++){
+    pte_t pte = pagetable[i];
+    
+    // 1. Only look at VALID entries
+    if(pte & PTE_V){
+      
+      // 2. Print indentation based on level
+      // Loop stops at (3 - level).
+      // Level 2 (3-2=1) -> " .."
+      // Level 1 (3-1=2) -> " .. .."
+      // Level 0 (3-0=3) -> " .. .. .."
+      for(int j = 0; j < (3 - level); j++){
+        printf(" ..");
+      }
+      
+      // 3. Print the entry details: index i, pte hex, pa hex
+      printf("%d: pte %p pa %p\n", i, pte, PTE2PA(pte));
+
+      // 4. If this is a directory (Level 2 or 1), recurse!
+      if(level > 0){
+        uint64 child = PTE2PA(pte);
+        vmprint_walk((pagetable_t)child, level - 1);
+      }
+    }
+  }
+}
+
+// The main function called by exec.c
+void
+vmprint(pagetable_t pagetable)
+{
+  printf("page table %p\n", pagetable);
+  vmprint_walk(pagetable, 2); // Start at Level 2 (Root)
+}
+
+
+
+// kernel/vm.c
+
+int
+vm_pgaccess(pagetable_t pagetable, uint64 start_va, int len, uint64 result_addr)
+{
+  uint64 bitmask = 0;
+  
+  // Loop through each requested page
+  for(int i = 0; i < len; i++){
+    uint64 va = start_va + i * PGSIZE; // Calculate address of page i
+    
+    // Find the Page Table Entry for this address
+    // walk returns a pointer to the PTE.
+    // 0 means "don't create new pages if missing"
+    pte_t *pte = walk(pagetable, va, 0);
+    
+    // Check if PTE exists and is Valid
+    if(pte != 0 && (*pte & PTE_V)){
+      
+      // Check the Access Bit
+      if(*pte & PTE_A){
+        
+        // 1. Mark the bit in our mask
+        bitmask |= (1L << i);
+        
+        // 2. CLEAR the Access bit (Reset it)
+        // This is the most important part!
+        *pte &= ~PTE_A; 
+      }
+    }
+  }
+
+  // Copy the result back to the user
+  // We copy 'bitmask' to the address 'result_addr'
+  if(copyout(pagetable, result_addr, (char*)&bitmask, sizeof(bitmask)) < 0)
+    return -1;
+
+  return 0;
+}
 
 // Free user memory pages,
 // then free page-table pages.

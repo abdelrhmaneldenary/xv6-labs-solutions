@@ -1,0 +1,46 @@
+Alarm Task
+/// User Level ///
+
+Define the Interface: We started in user/user.h. We added the function declarations int sigalarm(int, void(*)()); and int sigreturn(void);. This allows user programs (like alarmtest.c) to know how to set up the alarm and how to return from it.
+
+Generate Assembly: When a user calls these functions, the program needs to jump to the kernel. We went to user/usys.pl and added entry("sigalarm") and entry("sigreturn"). This generates the assembly code with the ecall instruction that triggers the switch from User Mode to Kernel Mode.
+
+Update the Build System: We modified the Makefile to include alarmtest in the UPROGS list, ensuring the test program is actually compiled and included in the xv6 image.
+
+/// Kernel Level ///
+
+Assign the ID: The assembly code needs specific numbers to tell the kernel which functions to run. We added #define SYS_sigalarm 22 and #define SYS_sigreturn 23 in kernel/syscall.h so both the User and Kernel agree on the IDs.
+
+Register the Handler: We landed in kernel/syscall.c, the kernel's entry point. We added [SYS_sigalarm] sys_sigalarm and [SYS_sigreturn] sys_sigreturn to the function pointer array. Now, the kernel knows how to dispatch these specific requests.
+
+Update Process State: We went to kernel/proc.h and updated struct proc. We added fields to store the alarm interval, the handler address, the tick counter, and crucially, a struct trapframe *alarm_tf pointer to back up the CPU state during an alarm.
+
+Manage Memory: We went to kernel/proc.c. In allocproc, we added code to allocate a physical page for alarm_tf (the backup). In freeproc, we added code to free this page when the process dies to prevent memory leaks.
+
+The System Call Logic: We implemented sys_sigalarm and sys_sigreturn in kernel/sysproc.c.
+
+sys_sigalarm stores the user's requested interval and handler.
+
+sys_sigreturn restores the CPU registers from the backup (alarm_tf) so the process can resume exactly where it was interrupted.
+
+The Interrupt Logic (The "Hijack"): Finally, we modified kernel/trap.c inside usertrap(). We added logic to check the timer interrupts. If the tick count reaches the limit, we save the current state to alarm_tf and overwrite the Program Counter (epc) with the handler address.
+
+File Checklist
+
+int sigalarm... & sigreturn... -> user/user.h
+
+entry("sigalarm") & entry("sigreturn") -> user/usys.pl
+
+Add $U/_alarmtest -> Makefile
+
+#define SYS_sigalarm ... -> kernel/syscall.h
+
+[SYS_sigalarm] sys_sigalarm, -> kernel/syscall.c
+
+struct trapframe *alarm_tf, interval, etc. -> kernel/proc.h
+
+kalloc() & kfree() for alarm_tf -> kernel/proc.c
+
+sys_sigalarm & sys_sigreturn implementation -> kernel/sysproc.c
+
+Timer check & register overwrite logic -> kernel/trap.c

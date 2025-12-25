@@ -95,3 +95,37 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+// Sets the alarm interval and handler
+uint64
+sys_sigalarm(void)
+{
+  int interval;
+  uint64 handler;
+
+  if(argint(0, &interval) < 0 || argaddr(1, &handler) < 0)
+    return -1;
+
+  struct proc *p = myproc();
+  p->interval = interval;
+  p->handler = handler;
+  p->ticks_count = 0; // Reset counter
+  return 0;
+}
+
+// Restores the saved state
+uint64
+sys_sigreturn(void)
+{
+  struct proc *p = myproc();
+  
+  // 1. Restore the trapframe from the backup
+  // This puts registers (PC, SP, etc.) back to where they were before the alarm.
+  if(p->handling_alarm){
+     *p->trapframe = *p->alarm_tf; 
+     p->handling_alarm = 0; // Allow new alarms now
+  }
+  
+  // Return to the *restored* execution flow (the return value here doesn't matter much
+  // because the trapframe overwrite will override the return register a0)
+  return p->trapframe->a0;
+}

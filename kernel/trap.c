@@ -77,8 +77,29 @@ usertrap(void)
     exit(-1);
 
   // give up the CPU if this is a timer interrupt.
-  if(which_dev == 2)
+  if(which_dev == 2){
+    // If alarm is set (interval != 0) AND we are not currently handling one
+    if(p->interval != 0 && p->handling_alarm == 0) {
+      p->ticks_count++;
+      
+      // Time to ring the alarm?
+      if(p->ticks_count >= p->interval) {
+        
+        // 1. Save the current state (backup)
+        *p->alarm_tf = *p->trapframe;
+        
+        // 2. Hijack the Program Counter (EPC) to point to the handler
+        p->trapframe->epc = p->handler;
+        
+        // 3. Mark as "Busy Handling Alarm" so we don't interrupt ourselves
+        p->handling_alarm = 1;
+        
+        // 4. Reset counter
+        p->ticks_count = 0;
+      }
+    }
     yield();
+  }
 
   usertrapret();
 }

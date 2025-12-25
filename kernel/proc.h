@@ -96,6 +96,13 @@ struct proc {
   // wait_lock must be held when using this:
   struct proc *parent;         // Parent process
 
+  //alarm fields
+  int interval;                // How many ticks between alarms
+  uint64 handler;              // Pointer to the handler function
+  int ticks_count;             // How many ticks have passed
+  int handling_alarm;          // Are we currently running a handler? (0 or 1)
+  struct trapframe *alarm_tf;  // Saved trapframe (backup)
+
   // these are private to the process, so p->lock need not be held.
   uint64 kstack;               // Virtual address of kernel stack
   uint64 sz;                   // Size of process memory (bytes)
